@@ -1239,6 +1239,15 @@ app.get('/screen', (req, res, next) => {
   if (validPair(req.query.pair) && state.auth.screen && !authorized(req, 'screen')) setAuthCookie(res, 'screen'); // Kopplung ersetzt die Screen-PIN
   authorized(req, 'screen') || validPair(req.query.pair) ? next() : toLogin(req, res, 'screen');
 });
+
+// Hochgeladene und eingebundene Dateien sind fremder Inhalt und dürfen nie als Seite dieses Servers laufen:
+// „sandbox“ nimmt einer direkt geöffneten Datei (SVG, HTML) Skripte sowie den Zugriff auf Cookies und API,
+// „nosniff“ verhindert, dass der Browser einen anderen Typ errät. Als Bild, Video oder Ton eingebunden ändert sich nichts.
+app.use(['/uploads', '/img', '/mediafile', '/api/media/file', '/api/media/thumb'], (req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' });
+  next();
+});
+
 // Bilder in reduzierter Qualität für die Screens (siehe Bildqualität)
 app.get('/img/:id/:preset', async (req, res) => {
   if (!authorized(req, 'screen') && !authorized(req, 'admin')) return res.status(401).end();
@@ -1335,7 +1344,9 @@ const upload = multer({
     filename: (req, file, cb) => cb(null, newId() + newId() + path.extname(file.originalname).toLowerCase()),
   }),
   limits: { fileSize: 2 * 1024 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => cb(null, /^(image|video|audio)\//.test(file.mimetype)),
+  // Nur Medien mit bekannter Endung (MEDIA_TYPES): Die Endung bestimmt, als was die Datei später ausgeliefert wird.
+  // Der vom Browser gemeldete Typ allein reicht nicht – „seite.html“ ließe sich sonst als image/png hochladen.
+  fileFilter: (req, file, cb) => cb(null, /^(image|video|audio)\//.test(file.mimetype) && !!mediaTypeOf(file.originalname)),
 });
 
 app.get('/api/state', (req, res) => res.json(stateForAdmin()));

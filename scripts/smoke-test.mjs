@@ -101,6 +101,15 @@ async function run() {
   const item = up.added?.[0];
   check(item?.id && item.type === 'image', 'Bild-Upload landet in der Playlist');
 
+  // Fremder Inhalt darf nicht als Seite des Servers laufen: Schutz-Header und keine Datei mit fremder Endung
+  const media = await fetch(base + item.src);
+  const guarded = media.headers.get('x-content-type-options') === 'nosniff' && /\bsandbox\b/.test(media.headers.get('content-security-policy') ?? '');
+  check(media.ok && guarded, 'Upload wird mit nosniff und CSP sandbox ausgeliefert');
+  const fake = new FormData();
+  fake.append('files', new Blob(['<script>1</script>'], { type: 'image/png' }), 'seite.html');
+  const refused = await (await fetch(`${base}/api/upload`, { method: 'POST', body: fake })).json();
+  check(Array.isArray(refused.added) && !refused.added.length, 'Upload mit fremder Endung (seite.html als image/png) wird abgelehnt');
+
   const thumb = await fetch(`${base}/img/${item.id}/thumb`);
   const buf = Buffer.from(await thumb.arrayBuffer());
   const jpeg = buf[0] === 0xff && buf[1] === 0xd8;
