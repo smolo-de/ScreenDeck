@@ -46,6 +46,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+          # neueste 24.x statt der auf dem Runner vorinstallierten: Diese Node-Version steckt später in den Paketen
+          check-latest: true
           cache: npm
       - name: Version aus dem Tag
         if: env.PUBLISH == 'true'
