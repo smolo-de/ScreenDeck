@@ -25,6 +25,10 @@ async function api(method, url, body) {
   return data;
 }
 
+/** Adresse eines Screens in der API. Die ID wählt das Gerät selbst (?id=…), deshalb nie ungeschützt in den Pfad setzen:
+ *  Sonst zeigt eine ID wie „../screens“ auf eine ganz andere Route. */
+const screenUrl = (id, rest = '') => `/api/screens/${encodeURIComponent(id)}${rest}`;
+
 /**
  * Eigener Dialog als Overlay statt der Browser-Popups confirm()/prompt().
  * Erste Zeile = Frage (fett), nach einer Leerzeile die Erklärung. ok = Text des Bestätigungsknopfs,
@@ -299,7 +303,9 @@ function ago(ts) {
 
 // Abgleich: Was soll der Screen zeigen, was meldet er tatsächlich zurück?
 const CONFIRM_TIMEOUT = 10000;
+// Ohne Prototyp: Der Status kommt vom Screen, und ein Name wie „constructor“ fände sonst eine geerbte Funktion statt eines Eintrags
 const STATE_TEXT = {
+  __proto__: null,
   showing: ['ok', '✓ wird angezeigt'],
   playing: ['ok', '✓ Video läuft'],
   paused: ['ok', '✓ pausiert'],
@@ -494,7 +500,7 @@ function updateProgress(screenId) {
 async function enqueue(screenId, itemId) {
   const screen = state.screens.find((s) => s.id === screenId);
   const item = itemById(itemId);
-  const { position } = await api('POST', `/api/screens/${screenId}/queue`, { itemId });
+  const { position } = await api('POST', screenUrl(screenId, '/queue'), { itemId });
   toast(`„${item?.title}“ bei „${screen?.name}“ eingereiht (Position ${position})`);
 }
 
@@ -543,6 +549,7 @@ function upNextHtml(s) {
 const openHistory = new Set();
 const TYPE_ICON = { image: '🖼', video: '🎬', url: '🌐', text: '🔤' };
 const HISTORY_STATUS = {
+  __proto__: null, // wie STATE_TEXT: gespeicherte Status nicht in geerbten Eigenschaften nachschlagen
   showing: ['ok', '✓', 'angezeigt'],
   playing: ['ok', '✓', 'abgespielt'],
   paused: ['ok', '✓', 'pausiert'],
@@ -1072,7 +1079,7 @@ $('#muBar').addEventListener('click', (e) => {
 $('#muScreens').addEventListener('click', (e) => {
   const id = e.target.closest('[data-screen]')?.dataset.screen;
   const s = state.screens.find((x) => x.id === id);
-  if (s) api('PATCH', `/api/screens/${id}`, { music: !s.music });
+  if (s) api('PATCH', screenUrl(id), { music: !s.music });
 });
 $('#musicList').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-action]');
@@ -1325,7 +1332,7 @@ $('#plBulkQueue').addEventListener('change', async (e) => {
   // In Playlist-Reihenfolge einreihen
   const itemIds = viewItems().filter((i) => selected.has(i.id)).map((i) => i.id);
   const screen = state.screens.find((s) => s.id === screenId);
-  await api('POST', `/api/screens/${screenId}/queue`, { itemIds });
+  await api('POST', screenUrl(screenId, '/queue'), { itemIds });
   toast(`${itemIds.length} Einträge bei „${screen?.name}“ eingereiht`);
 });
 
@@ -1417,15 +1424,15 @@ screensList.addEventListener('drop', (e) => {
 $('#screens').addEventListener('change', (e) => {
   const id = e.target.closest('.entry')?.dataset.id;
   const action = e.target.dataset.action;
-  if (action === 'rename') api('PATCH', `/api/screens/${id}`, { name: e.target.value });
-  if (action === 'assign') api('PATCH', `/api/screens/${id}`, { pinnedItemId: e.target.value || null });
-  if (action === 'volume') api('PATCH', `/api/screens/${id}`, { volume: Number(e.target.value) });
-  if (action === 'music-volume') api('PATCH', `/api/screens/${id}`, { musicVolume: Number(e.target.value), musicMuted: Number(e.target.value) === 0 });
-  if (action === 'quality') api('PATCH', `/api/screens/${id}`, { imageQuality: e.target.value });
-  if (action === 'remote-allow') api('PATCH', `/api/screens/${id}`, { remoteAllowed: !!e.target.value });
+  if (action === 'rename') api('PATCH', screenUrl(id), { name: e.target.value });
+  if (action === 'assign') api('PATCH', screenUrl(id), { pinnedItemId: e.target.value || null });
+  if (action === 'volume') api('PATCH', screenUrl(id), { volume: Number(e.target.value) });
+  if (action === 'music-volume') api('PATCH', screenUrl(id), { musicVolume: Number(e.target.value), musicMuted: Number(e.target.value) === 0 });
+  if (action === 'quality') api('PATCH', screenUrl(id), { imageQuality: e.target.value });
+  if (action === 'remote-allow') api('PATCH', screenUrl(id), { remoteAllowed: !!e.target.value });
   // Standbild-Text und -Optionen
   const sbField = { 'sb-text': 'text', 'sb-font': 'font', 'sb-color': 'color', 'sb-position': 'position', 'sb-edge': 'edge' }[action];
-  if (sbField) api('PATCH', `/api/screens/${id}`, { standbyStyle: { [sbField]: e.target.value } });
+  if (sbField) api('PATCH', screenUrl(id), { standbyStyle: { [sbField]: e.target.value } });
   if (action === 'standby') {
     const value = e.target.value;
     if (value === '__upload') {
@@ -1433,7 +1440,7 @@ $('#screens').addEventListener('change', (e) => {
       lastHtml.delete($('#screens')); // Auswahl beim nächsten Render zurücksetzen
       $('#standbyInput').click();
     } else if (value !== '__own') {
-      api('PATCH', `/api/screens/${id}`, { standbyItemId: value || null });
+      api('PATCH', screenUrl(id), { standbyItemId: value || null });
     }
   }
 });
@@ -1446,7 +1453,7 @@ $('#standbyInput').addEventListener('change', async (e) => {
   if (!file || !standbyTarget) return render();
   const data = new FormData();
   data.append('file', file);
-  const res = await fetch(`/api/screens/${standbyTarget}/standby`, { method: 'POST', body: data });
+  const res = await fetch(screenUrl(standbyTarget, '/standby'), { method: 'POST', body: data });
   toast(res.ok ? 'Standbild hochgeladen' : 'Upload fehlgeschlagen');
   if (!res.ok) render();
 });
@@ -1467,7 +1474,7 @@ $('#screens').addEventListener('input', (e) => {
     const id = e.target.closest('.entry').dataset.id;
     const text = e.target.value;
     clearTimeout(sbTextTimer);
-    sbTextTimer = setTimeout(() => api('PATCH', `/api/screens/${id}`, { standbyStyle: { text } }), 600);
+    sbTextTimer = setTimeout(() => api('PATCH', screenUrl(id), { standbyStyle: { text } }), 600);
   }
 });
 
@@ -1484,29 +1491,29 @@ $('#screens').addEventListener('click', (e) => {
   if (screen.dueAt) screen.dueAt = Date.now() + clockOffset + (p.duration - time) * 1000; // Restzeit des automatischen Wechsels
   else progress.set(id, { ...p, currentTime: time }); // sofort anzeigen, Screen bestätigt mit nächster Meldung
   updateProgress(id);
-  api('POST', `/api/screens/${id}/seek`, { time });
+  api('POST', screenUrl(id, '/seek'), { time });
 });
 
 $('#screens').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-action]');
   if (!btn) return;
   const id = btn.closest('.entry').dataset.id;
-  if (btn.dataset.action === 'identify') api('POST', `/api/screens/${id}/identify`);
-  if (btn.dataset.action === 'reload') api('POST', `/api/screens/${id}/reload`);
-  if (btn.dataset.action === 'resend') api('POST', `/api/screens/${id}/resend`);
+  if (btn.dataset.action === 'identify') api('POST', screenUrl(id, '/identify'));
+  if (btn.dataset.action === 'reload') api('POST', screenUrl(id, '/reload'));
+  if (btn.dataset.action === 'resend') api('POST', screenUrl(id, '/resend'));
   if (btn.dataset.action === 'mode') {
     setPendingMode([id], btn.dataset.mode);
-    api('PATCH', `/api/screens/${id}`, { mode: btn.dataset.mode }).catch(() => pendingMode.delete(id));
+    api('PATCH', screenUrl(id), { mode: btn.dataset.mode }).catch(() => pendingMode.delete(id));
   }
-  if (btn.dataset.action === 'queue-play') api('POST', `/api/screens/${id}/queue/${btn.dataset.index}/play`);
-  if (btn.dataset.action === 'queue-remove') api('DELETE', `/api/screens/${id}/queue/${btn.dataset.index}`);
-  if (btn.dataset.action === 'queue-clear') api('DELETE', `/api/screens/${id}/queue`);
-  if (btn.dataset.action === 'screen-next') api('POST', `/api/screens/${id}/next`);
-  if (btn.dataset.action === 'remote-stop') api('POST', `/api/screens/${id}/remote/stop`);
+  if (btn.dataset.action === 'queue-play') api('POST', screenUrl(id, `/queue/${btn.dataset.index}/play`));
+  if (btn.dataset.action === 'queue-remove') api('DELETE', screenUrl(id, `/queue/${btn.dataset.index}`));
+  if (btn.dataset.action === 'queue-clear') api('DELETE', screenUrl(id, '/queue'));
+  if (btn.dataset.action === 'screen-next') api('POST', screenUrl(id, '/next'));
+  if (btn.dataset.action === 'remote-stop') api('POST', screenUrl(id, '/remote/stop'));
   if (btn.dataset.action === 'pin-current' || btn.dataset.action === 'unpin') {
     const screen = state.screens.find((s) => s.id === id);
     const pin = btn.dataset.action === 'pin-current' ? screen.currentItemId : null;
-    api('PATCH', `/api/screens/${id}`, { pinnedItemId: pin }).then(() =>
+    api('PATCH', screenUrl(id), { pinnedItemId: pin }).then(() =>
       toast(pin ? `„${itemById(pin)?.title}“ ist jetzt fest auf „${screen.name}“` : `„${screen.name}“ spielt wieder automatisch`)
     );
   }
@@ -1516,29 +1523,29 @@ $('#screens').addEventListener('click', (e) => {
   }
   if (btn.dataset.action === 'audio') {
     const screen = state.screens.find((s) => s.id === id);
-    api('PATCH', `/api/screens/${id}`, { audio: !screen.audio });
+    api('PATCH', screenUrl(id), { audio: !screen.audio });
   }
   if (btn.dataset.action === 'music') {
     // Am Screen stumm geschaltet: erst wieder einschalten, sonst Musik auf diesem Screen an/aus
     const screen = state.screens.find((s) => s.id === id);
     const zero = (screen.musicVolume ?? 100) === 0;
-    api('PATCH', `/api/screens/${id}`, screen.music && screen.musicMuted ? { musicMuted: false, ...(zero && { musicVolume: 50 }) } : { music: !screen.music });
+    api('PATCH', screenUrl(id), screen.music && screen.musicMuted ? { musicMuted: false, ...(zero && { musicVolume: 50 }) } : { music: !screen.music });
   }
   if (btn.dataset.action === 'mask-toggle') {
     const screen = state.screens.find((s) => s.id === id);
-    api('PATCH', `/api/screens/${id}`, { maskOff: !screen.maskOff });
+    api('PATCH', screenUrl(id), { maskOff: !screen.maskOff });
   }
   if (btn.dataset.action === 'mask-invert') {
     const screen = state.screens.find((s) => s.id === id);
-    api('PATCH', `/api/screens/${id}`, { maskInvert: !screen.maskInvert });
+    api('PATCH', screenUrl(id), { maskInvert: !screen.maskInvert });
   }
   if (btn.dataset.action === 'mask-clear') {
     ask('Maske dieses Screens entfernen?\n\nAlle Bereiche werden gelöscht, der Screen zeigt wieder die ganze Fläche.', { ok: 'Entfernen', danger: true }).then(
-      (yes) => yes && api('PATCH', `/api/screens/${id}`, { masks: [] })
+      (yes) => yes && api('PATCH', screenUrl(id), { masks: [] })
     );
   }
   if (btn.dataset.action === 'delete-screen')
-    ask('Diesen Screen aus der Liste entfernen?', { ok: 'Entfernen', danger: true }).then((yes) => yes && api('DELETE', `/api/screens/${id}`));
+    ask('Diesen Screen aus der Liste entfernen?', { ok: 'Entfernen', danger: true }).then((yes) => yes && api('DELETE', screenUrl(id)));
 });
 
 $('#playlist').addEventListener('change', (e) => {
