@@ -972,6 +972,9 @@ function pushAudio(screen) {
 const CONFIRM_TIMEOUT = 10000;
 const MAX_RETRIES = 3;
 const CONFIRMED_STATES = ['showing', 'playing', 'paused', 'idle'];
+// Alles, was die Screen-Seite melden kann. Der Status kommt vom Gerät, landet im Verlauf und in der Verwaltung:
+// Unbekanntes (auch Namen wie „constructor“) wird deshalb gar nicht erst angenommen.
+const REPORT_STATES = [...CONFIRMED_STATES, 'loading', 'timeout', 'blocked', 'stalled', 'error'];
 
 function isConfirmed(screen) {
   const r = screen.report;
@@ -984,10 +987,11 @@ function isConfirmed(screen) {
 }
 
 function handleStatus(screen, msg) {
+  if (!REPORT_STATES.includes(msg.state)) return;
   const report = {
     itemId: msg.itemId ?? null,
     updatedAt: msg.updatedAt ?? null,
-    state: String(msg.state ?? ''),
+    state: msg.state,
     detail: msg.detail ? String(msg.detail).slice(0, 200) : null,
     audio: ['on', 'off', 'blocked'].includes(msg.audio) ? msg.audio : null, // nur bei Videos
     mode: MODES.includes(msg.mode) ? msg.mode : null,
@@ -1357,7 +1361,16 @@ app.get('/api/state', (req, res) => res.json(stateForAdmin()));
 // Funktioniert mit Windows, macOS, iOS, Linux und neueren Android-Versionen.
 // ---------------------------------------------------------------------------
 
-const toHostName = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '').slice(0, 40);
+// Bindestriche am Rand ohne Regex entfernen: „-+$“ probiert bei einer langen Folge von Bindestrichen jede Startstelle
+// einzeln durch (quadratisch) und hielt so mit einer einzigen Anfrage den ganzen Server minutenlang an.
+function trimDashes(s) {
+  let a = 0;
+  let b = s.length;
+  while (a < b && s[a] === '-') a++;
+  while (b > a && s[b - 1] === '-') b--;
+  return s.slice(a, b);
+}
+const toHostName = (v) => trimDashes(String(v ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '')).slice(0, 40);
 const hostName = () => toHostName(state.settings.hostName);
 
 /** IPv4-Adresse(n), unter denen der Absender den Server erreicht (gleiches Teilnetz bevorzugt) */
@@ -2756,7 +2769,8 @@ wss.on('connection', (ws, req) => {
 
   if (params.get('role') === 'screen') {
     const id = (params.get('id') ?? '').trim().slice(0, 64);
-    if (!id) return ws.close();
+    // „.“ und „..“ wären in /api/screens/<id> Pfadangaben und träfen eine andere Route als diesen Screen
+    if (!id || id === '.' || id === '..') return ws.close();
 
     let screen = screenById(id);
     if (!screen) {

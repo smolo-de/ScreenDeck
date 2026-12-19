@@ -115,6 +115,54 @@ async function run() {
   const jpeg = buf[0] === 0xff && buf[1] === 0xd8;
   check(thumb.ok && jpeg, `Vorschaubild über sharp erzeugt (JPEG, ${buf.length} Bytes)`);
 
+  // Hostname: Bindestriche am Rand fallen weg, und eine sehr lange Eingabe darf den Server nicht aufhalten
+  const setHost = async (hostName) =>
+    (await fetch(`${base}/api/settings`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hostName }) })).json();
+  check((await setHost('--Mein Screen--')).hostName === 'meinscreen', 'Hostname wird bereinigt');
+  const started = Date.now();
+  const long = await setHost('a' + '-'.repeat(300_000) + 'b');
+  const took = Date.now() - started;
+  await setHost(state.settings.hostName ?? '');
+  check(long.hostName === 'a' + '-'.repeat(39) && took < 10_000, `Hostname aus 300 000 Bindestrichen hält den Server nicht auf (${took} ms)`);
+
+  // Screens melden sich selbst an: ID und Status sind fremde Eingaben (WebSocket gibt es in Node ab Version 22)
+  if (typeof WebSocket === 'function') {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const screens = async () => (await (await fetch(`${base}/api/state`)).json()).screens;
+    const until = async (test) => {
+      for (let i = 0; i < 25; i++) {
+        const found = test(await screens());
+        if (found) return found;
+        await wait(200);
+      }
+      return null;
+    };
+    const connectScreen = (id) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?role=screen&id=${encodeURIComponent(id)}`);
+        ws.shown = new Promise((r) => (ws.onmessage = (e) => JSON.parse(e.data).type === 'show' && r(JSON.parse(e.data))));
+        ws.onopen = () => resolve(ws);
+        ws.onerror = () => reject(new Error(`WebSocket für Screen „${id}“ nicht verbunden`));
+      });
+
+    const id = 'rauch/test ä';
+    const ws = await connectScreen(id);
+    const dots = await connectScreen('..');
+    const show = await ws.shown;
+    const status = (stateName) => ws.send(JSON.stringify({ type: 'status', itemId: show.item?.id ?? null, updatedAt: show.item?.updatedAt ?? null, state: stateName, mode: 'play' }));
+    status('constructor');
+    await wait(300);
+    const first = (await screens()).find((x) => x.id === id);
+    check(first && !first.report, 'Unbekannter Status eines Screens wird nicht angenommen');
+    status('showing');
+    check(await until((list) => list.find((x) => x.id === id)?.report?.state === 'showing'), 'Bekannter Status eines Screens kommt an');
+    check(!(await screens()).some((x) => x.id === '..'), 'Screen-ID „..“ wird nicht angenommen');
+    ws.close();
+    dots.close();
+    const gone = await fetch(`${base}/api/screens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    check(gone.ok && !(await screens()).some((x) => x.id === id), 'Screen mit Sonderzeichen in der ID lässt sich einzeln entfernen');
+  } else console.log('  – Screen-Prüfungen übersprungen (kein WebSocket in dieser Node-Version)');
+
   console.log('\n✓ Rauchtest bestanden');
 }
 
